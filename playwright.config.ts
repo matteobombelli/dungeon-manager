@@ -22,7 +22,9 @@ export default defineConfig({
       `rm -rf ${state}`,
       `npx wrangler d1 migrations apply dungeon-manager --local --persist-to ${state}`,
       "npx vite build",
-      `npx wrangler dev --port ${port} --persist-to ${state} --var REGISTRATION_SECRET:${INVITE_CODE} --show-interactive-dev-session=false`,
+      // --local-upstream: the Worker sees the address it is really served on rather than the route's
+      // host, which the MCP connector's OAuth issuer is derived from.
+      `npx wrangler dev --port ${port} --local-upstream localhost:${port} --persist-to ${state} --var REGISTRATION_SECRET:${INVITE_CODE} --show-interactive-dev-session=false`,
     ].join(" && "),
     url: `http://localhost:${port}/projects/dungeon-manager/api/health`,
     reuseExistingServer: false,

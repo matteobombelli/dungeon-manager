@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "npm run db:migrate:local && vite build && wrangler dev",
+    "dev": "npm run db:migrate:local && vite build && wrangler dev --local-upstream localhost:8787",
     "dev:ui": "vite",
     "build": "vite build",
     "deploy": "vite build && wrangler d1 migrations apply dungeon-manager --remote && wrangler deploy",
@@ -17,7 +17,9 @@
     "db:migration": "wrangler d1 migrations create dungeon-manager"
   },
   "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.4.0",
     "@fontsource-variable/figtree": "^5.3.0",
+    "@modelcontextprotocol/server": "^2.4.0",
     "@xyflow/react": "^12.11.6",
     "d3-force": "^3.0.0",
     "lucide-react": "^1.46.0",

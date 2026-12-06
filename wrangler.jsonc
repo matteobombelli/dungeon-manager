@@ -3,15 +3,31 @@
   "name": "dungeon-manager",
   "main": "worker/index.ts",
   "compatibility_date": "2026-09-14",
+  // Required by the OAuth provider before it fetches Client ID Metadata Documents; it also keeps
+  // the upload_asset tool's fetches on the public internet.
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "workers_dev": false,
   "routes": [
-    { "pattern": "apps.matteob.dev/projects/dungeon-manager*", "zone_name": "matteob.dev" }
+    { "pattern": "apps.matteob.dev/projects/dungeon-manager*", "zone_name": "matteob.dev" },
+    // The MCP connector's OAuth discovery documents (worker/oauth.ts). RFC 8414 and RFC 9728 put
+    // them under the host's /.well-known with the app's path appended, so these two exact paths
+    // are this app's alone; every other /.well-known path still reaches the tunnel.
+    { "pattern": "apps.matteob.dev/.well-known/oauth-authorization-server/projects/dungeon-manager", "zone_name": "matteob.dev" },
+    { "pattern": "apps.matteob.dev/.well-known/oauth-protected-resource/projects/dungeon-manager/mcp", "zone_name": "matteob.dev" }
   ],
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/projects/dungeon-manager/api/*"]
+    "run_worker_first": [
+      "/projects/dungeon-manager/api/*",
+      "/projects/dungeon-manager/mcp",
+      "/projects/dungeon-manager/mcp/*",
+      "/projects/dungeon-manager/authorize",
+      "/projects/dungeon-manager/oauth/*",
+      "/projects/dungeon-manager/.well-known/*",
+      "/.well-known/*"
+    ]
   },
   "d1_databases": [
     {
@@ -20,6 +36,10 @@
       "database_id": "42da4ba4-9439-403f-a38f-49452ad00866",
       "migrations_dir": "migrations"
     }
+  ],
+  // The MCP connector's registered clients, grants and tokens (worker/oauth.ts).
+  "kv_namespaces": [
+    { "binding": "OAUTH_KV", "id": "218d3eeab9c448b0971e2c1e9854e4bd" }
   ],
   "r2_buckets": [
     { "binding": "BUCKET", "bucket_name": "dungeon-manager-prod" }

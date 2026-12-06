@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
+import { APP_BASE } from "../../shared/api";
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/AuthProvider";
 
@@ -8,6 +9,10 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from ?? "/campaigns";
+  // The MCP connector's consent page sends a signed-out user here with its own address to return to.
+  // It is served by the worker, not this app, so only that one path is honoured and it is a full navigation.
+  const next = new URLSearchParams(location.search).get("next");
+  const consent = next?.startsWith(`${APP_BASE}/authorize?`) ? next : null;
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -20,7 +25,8 @@ export default function LoginPage() {
     setError(null);
     try {
       await login(email, password);
-      navigate(from, { replace: true });
+      if (consent) window.location.assign(consent);
+      else navigate(from, { replace: true });
     } catch (err) {
       setError(loginError(err));
     } finally {

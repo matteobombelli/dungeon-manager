@@ -36,26 +36,32 @@ export async function createSession(c: Ctx, userId: string): Promise<void> {
   appendSessionCookie(c, token, SESSION_TTL_MS / 1000);
 }
 
-export async function requireUser(c: Ctx): Promise<User> {
-  const token = readCookie(c.req, SESSION_COOKIE);
-  if (!token) throw new HttpError(401, "Unauthorized");
+/** The user behind a request's session cookie, or null. Does not refresh the session. */
+export async function sessionUser(req: Request, db: D1Database): Promise<(User & { sessionId: string; expiresAt: number }) | null> {
+  const token = readCookie(req, SESSION_COOKIE);
+  if (!token) return null;
   const id = await hashToken(token);
-  const row = await c.env.DB.prepare(
-    "SELECT s.expires_at, s.user_id, u.email FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?",
-  )
+  const row = await db
+    .prepare("SELECT s.expires_at, s.user_id, u.email FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?")
     .bind(id)
     .first<SessionRow>();
-  if (!row) throw new HttpError(401, "Unauthorized");
+  if (!row) return null;
+  if (row.expires_at <= now()) {
+    await db.prepare("DELETE FROM sessions WHERE id = ?").bind(id).run().catch(() => undefined);
+    return null;
+  }
+  return { id: row.user_id, email: row.email, sessionId: id, expiresAt: row.expires_at };
+}
+
+export async function requireUser(c: Ctx): Promise<User> {
+  const session = await sessionUser(c.req, c.env.DB);
+  if (!session) throw new HttpError(401, "Unauthorized");
   const t = now();
-  if (row.expires_at <= t) {
-    await c.env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(id).run().catch(() => undefined);
-    throw new HttpError(401, "Unauthorized");
+  if (session.expiresAt - t < REFRESH_BELOW_MS) {
+    await c.env.DB.prepare("UPDATE sessions SET expires_at = ? WHERE id = ?").bind(t + SESSION_TTL_MS, session.sessionId).run();
+    appendSessionCookie(c, readCookie(c.req, SESSION_COOKIE)!, SESSION_TTL_MS / 1000);
   }
-  if (row.expires_at - t < REFRESH_BELOW_MS) {
-    await c.env.DB.prepare("UPDATE sessions SET expires_at = ? WHERE id = ?").bind(t + SESSION_TTL_MS, id).run();
-    appendSessionCookie(c, token, SESSION_TTL_MS / 1000);
-  }
-  return { id: row.user_id, email: row.email };
+  return { id: session.id, email: session.email };
 }
 
 export async function destroySession(c: Ctx): Promise<void> {

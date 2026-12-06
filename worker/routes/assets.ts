@@ -1,45 +1,9 @@
-import { API_PREFIX, type Asset } from "../../shared/api";
-import { newId } from "../../shared/ids";
 import { requireUser } from "../auth/session";
-import { json, now, readBounded } from "../http";
+import { json, readBounded } from "../http";
 import { HttpError, type Router } from "../router";
+import { createAsset, getAssetOwned, maxBytesFor, mediaType, uploadTicketUser } from "../services/assets";
 
-const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
-const AUDIO_MAX_BYTES = 50 * 1024 * 1024;
 const CACHE_CONTROL = "private, max-age=31536000, immutable";
-
-const EXTENSIONS: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/webp": "webp",
-  "image/gif": "gif",
-  "audio/mpeg": "mp3",
-  "audio/ogg": "ogg",
-  "audio/opus": "opus",
-  "audio/wav": "wav",
-  "audio/x-wav": "wav",
-  "audio/mp4": "m4a",
-  "audio/x-m4a": "m4a",
-  "audio/aac": "aac",
-  "audio/webm": "weba",
-  "audio/flac": "flac",
-};
-
-interface AssetRow {
-  id: string;
-  r2_key: string;
-  content_type: string;
-  size: number;
-}
-
-async function getAssetOwned(db: D1Database, id: string, userId: string): Promise<AssetRow> {
-  const row = await db
-    .prepare("SELECT id, r2_key, content_type, size FROM assets WHERE id = ? AND user_id = ?")
-    .bind(id, userId)
-    .first<AssetRow>();
-  if (!row) throw new HttpError(404, "Not found");
-  return row;
-}
 
 // R2 normalises every Range header it accepts to the same shape, so the object it returns cannot say
 // whether the client asked for a part or the whole; parsing the header here is the only source of truth.
@@ -80,29 +44,26 @@ function etagMatches(header: string, etag: string): boolean {
   });
 }
 
+/** Stores the request body as the user's asset: its Content-Type picks the kind and the size cap. */
+async function upload(env: Env, userId: string, req: Request) {
+  const contentType = mediaType(req.headers.get("Content-Type"));
+  const maxBytes = maxBytesFor(contentType);
+  const declared = Number(req.headers.get("Content-Length"));
+  if (declared > maxBytes) throw new HttpError(413, "Payload too large");
+  return createAsset(env, userId, contentType, await readBounded(req.body, maxBytes, declared));
+}
+
 export function registerAssetRoutes(r: Router): void {
   r.post("/assets", async (c) => {
     const user = await requireUser(c);
-    const contentType = (c.req.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
-    const ext = EXTENSIONS[contentType];
-    if (!ext) throw new HttpError(415, "Unsupported file type");
-    const maxBytes = contentType.startsWith("audio/") ? AUDIO_MAX_BYTES : IMAGE_MAX_BYTES;
-    const declared = Number(c.req.headers.get("Content-Length"));
-    if (declared > maxBytes) throw new HttpError(413, "Payload too large");
+    return json({ asset: await upload(c.env, user.id, c.req) }, 201);
+  });
 
-    const bytes = await readBounded(c.req.body, maxBytes, declared);
-    if (bytes.byteLength === 0) throw new HttpError(400, "Empty body");
-
-    const id = newId();
-    const key = `users/${user.id}/${id}.${ext}`;
-    await c.env.BUCKET.put(key, bytes, { httpMetadata: { contentType } });
-    await c.env.DB.prepare(
-      "INSERT INTO assets (id, user_id, r2_key, content_type, size, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-    )
-      .bind(id, user.id, key, contentType, bytes.byteLength, now())
-      .run();
-
-    const asset: Asset = { id, contentType, size: bytes.byteLength, url: `${API_PREFIX}/assets/${id}` };
+  // The same upload for an MCP client holding a ticket from its create_upload_url tool: the
+  // ticket in the path stands in for the session cookie and grants nothing but this.
+  r.post("/uploads/:ticket", async (c) => {
+    const userId = await uploadTicketUser(c.env.DB, c.params.ticket);
+    const { url: _url, ...asset } = await upload(c.env, userId, c.req);
     return json({ asset }, 201);
   });
 
